@@ -181,7 +181,7 @@ export function sharingConnectionFailedScreen() {
 	document.getElementById("screen-wrapper").innerHTML = `
 		<div id="sharing-connection-failed">
 			<h1 class="connection-failed-header">Connection to Peer Failed</h1>
-			<p>There was an error connecting to the peer.</p>
+			<p>Could not connect to the other person. Some networks block direct connections, so trying another network may help.</p>
 			<p>Please try to share the files from scratch and create a new connection.</p>
 			<button id="retry-button">Retry</button>
 		</div>
@@ -240,11 +240,11 @@ export function showDownloadWithFileListScreen(files) {
 	document.getElementById('download-all-button').addEventListener('click', answerCandidateRequestsAllFiles);
 }
 
-export function connectionFailedScreen() {
+export function connectionFailedScreen(message = "Could not connect to the other person. Some networks block direct connections, so trying another network may help.") {
 	document.getElementById("screen-wrapper").innerHTML = `
 		<div id="connection-failed">
 			<h1 class="connection-failed-header">Connection Failed</h1>
-			<p>There was an error connecting to the peer.</p>
+			<p>${message}</p>
 			<p>Please get the sender to start the process over again and send you a new link.</p>
 		</div>
 	`;

@@ -2,7 +2,7 @@ import './style.css';
 
 import { UploadFileExplorer } from './fileExplorer.js';
 import { createAnswer } from './webRTCConnection.js';
-import { showDragAndDropWithFileExplorerScreen, showDownloadConnectingScreen } from './screens.js';
+import { showDragAndDropWithFileExplorerScreen, showDownloadConnectingScreen, connectionFailedScreen } from './screens.js';
 
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -15,6 +15,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // This is the other peer that is being shared with
   if (window.location.pathname.startsWith('/share/')) {
     showDownloadConnectingScreen();
-    createAnswer();
+    createAnswer().catch((error) => {
+      console.error("Could not connect to the sender:", error);
+      connectionFailedScreen();
+    });
   }
 });

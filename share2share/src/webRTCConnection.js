@@ -21,19 +21,18 @@ const firestore = firebase.firestore();
 // Global state
 let peerConnection;
 let dataChannel;
-let isOfferCandiate;
+let isOfferCandidate = false;
+let hasSenderLeft = false;
 let shareId;
 
 const servers = {
   iceServers: [
-    { urls: ['stun:stun1.l.google.com:19302'] },
-    { urls: ['stun:stun2.l.google.com:19302'] },
-    { urls: ['stun:stun3.l.google.com:19302'] },
-    { urls: ['stun:stun4.l.google.com:19302'] },   
+    { urls: ['stun:stun1.l.google.com:19302', 'stun:stun2.l.google.com:19302'] },
   ]
 };
 
 export async function createOffer(fileItems) {    
+    isOfferCandidate = true;
     shareId = window.location.pathname.split('/').pop();
 
     // Firestore
@@ -50,6 +49,13 @@ export async function createOffer(fileItems) {
     	}
     });
 
+    // Must be attached before setLocalDescription, which starts the ICE gathering
+    peerConnection.onicecandidate = (event) => {
+        if (event.candidate) {
+            offerCandidates.add(event.candidate.toJSON()).catch(console.error);
+        }
+    };
+
     dataChannel = peerConnection.createDataChannel("files");
     dataChannel.onopen = () => {
         dataChannel.send(JSON.stringify({ eventName: "Connection established" }));
@@ -65,22 +71,29 @@ export async function createOffer(fileItems) {
 
     await callDocument.set({ offer: { sdp: offerDescription.sdp, type: offerDescription.type } });
 
-    callDocument.onSnapshot((snapshot) => {
-        const data = snapshot.data();
-        if (!peerConnection.currentRemoteDescription && data?.answer) {
-            const answerDescription = new RTCSessionDescription(data.answer);
-            peerConnection.setRemoteDescription(answerDescription);
+    const stopListeningForAnswer = callDocument.onSnapshot(async (snapshot) => {
+        const answer = snapshot.data()?.answer;
+        if (!answer) {
+			return;
         }
-    });
+        stopListeningForAnswer();
 
-    answerCandidates.onSnapshot((snapshot) => {
-        snapshot.docChanges().forEach((change) => {
-            if (change.type === "added") {
-                const candidate = new RTCIceCandidate(change.doc.data());
-                if (peerConnection.remoteDescription) {
-                    peerConnection.addIceCandidate(candidate).catch(console.error);
+        try {
+            await peerConnection.setRemoteDescription(answer);
+        } catch (error) {
+            console.error("Could not apply the answer:", error);
+            sharingConnectionFailedScreen();
+            return;
+        }
+
+        // Candidates can only be added once the answer is applied.
+        // None are missed: a new listener first delivers all existing documents.
+        answerCandidates.onSnapshot((candidatesSnapshot) => {
+            candidatesSnapshot.docChanges().forEach((change) => {
+                if (change.type === "added") {
+                    peerConnection.addIceCandidate(change.doc.data()).catch(console.error);
                 }
-            }
+            });
         });
     });
 }
@@ -95,13 +108,17 @@ export async function createAnswer() {
 
 	const callSnapshot = await callDocument.get();
 	const data = callSnapshot.data();
-	if (!callSnapshot.exists || !data?.offer) {
-		console.error("No offer found.");
+	if (!data?.offer) {
+		connectionFailedScreen("This share link does not exist.");
 		return;
 	}
 	if (data.status === "closed") {
-        alert("The sender has already left the session.");
-        return;
+		connectionFailedScreen("The sender has already left the session.");
+		return;
+	}
+	if (data.answer) {
+		connectionFailedScreen("This share link has already been used.");
+		return;
 	}
 
 	peerConnection = new RTCPeerConnection(servers);
@@ -122,6 +139,7 @@ export async function createAnswer() {
 		dataChannel.onmessage = (event) => {
 			answerCandidateReceivedMessage(event);
 		};
+		dataChannel.onclose = handleSenderLeft;
 	};
 
 	await peerConnection.setRemoteDescription(new RTCSessionDescription(callSnapshot.data().offer));
@@ -141,11 +159,18 @@ export async function createAnswer() {
 	callDocument.onSnapshot((snapshot) => {
 		const updated = snapshot.data();
 		if (updated?.status === "closed") {
-			alert("The sender has just left the session.");
-			dataChannel?.close();
-			peerConnection?.close();
+			handleSenderLeft();
 		}
 	});
+}
+
+// Called when the data channel closes and when Firestore reports the share as closed,
+// so it has to make sure that the receiver is only told once
+function handleSenderLeft() {
+	if (hasSenderLeft) return;
+	hasSenderLeft = true;
+	peerConnection?.close();
+	alert("The sender has just left the session.");
 }
 
 export function getDataChannel() {
@@ -153,8 +178,9 @@ export function getDataChannel() {
 }
 
 // Handle if the offer candidate peer leaves
-window.addEventListener("beforeunload", () => {
-	if (isOfferCandiate && dataChannel) {
+// The Firestore update is best effort since the browser might not send it before the page is gone
+window.addEventListener("pagehide", () => {
+	if (isOfferCandidate && dataChannel) {
 		dataChannel.close();
 		firestore.collection('shares').doc(shareId).update({ status: 'closed' });
 	}

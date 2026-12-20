@@ -1,5 +1,5 @@
 import { createOffer } from "./webRTCConnection.js";
-import { showShareLinkScreen } from "./screens.js";
+import { showShareLinkScreen, sharingConnectionFailedScreen } from "./screens.js";
 import { generate } from 'random-words';
 
 export function createShareLink() {
@@ -12,7 +12,10 @@ export function createShareLink() {
   
     showShareLinkScreen(shareId);
 
-    createOffer(fileExplorer.items);
+    createOffer(fileExplorer.items).catch((error) => {
+        console.error("Could not create the share:", error);
+        sharingConnectionFailedScreen();
+    });
 }
 
 export function downloadFileLocally(blob, name) {
