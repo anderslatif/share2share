@@ -96,7 +96,11 @@ export class UploadFileExplorer extends BaseFileExplorer {
 
         if (entries.length > 0) {
           for (const entry of entries) {
-            await this.traverseFileTree(entry, '');
+            try {
+              await this.traverseFileTree(entry, '');
+            } catch (error) {
+              console.error("Could not read:", entry.name, error);
+            }
           }
         } else {
           this.addDroppedFiles(Array.from(event.dataTransfer.files));
@@ -112,27 +116,20 @@ export class UploadFileExplorer extends BaseFileExplorer {
   // Recursively traverse dropped folders (webkitGetAsEntry API)
   async traverseFileTree(item, path) {
     if (item.isFile) {
-      await new Promise((resolve) => {
-        item.file((file) => {
-          this.addFileByPath(path + file.name, file);
-          resolve();
-        });
-      });
+      const file = await new Promise((resolve, reject) => item.file(resolve, reject));
+      this.addFileByPath(path + file.name, file);
     } else if (item.isDirectory) {
-      const currentPath = path + item.name + '/';
+      const directoryReader = item.createReader();
+      const readBatch = () => new Promise((resolve, reject) => directoryReader.readEntries(resolve, reject));
 
-      const dirReader = item.createReader();
-      const readEntries = async () => {
-        return new Promise((resolve) => {
-          dirReader.readEntries(async (entries) => {
-            for (const entry of entries) {
-              await this.traverseFileTree(entry, currentPath);
-            }
-            resolve();
-          });
-        });
-      };
-      await readEntries();
+      // Chrome returns at most 100 entries at a time, an empty batch means that all are read
+      let entries = await readBatch();
+      while (entries.length > 0) {
+        for (const entry of entries) {
+          await this.traverseFileTree(entry, path + item.name + '/');
+        }
+        entries = await readBatch();
+      }
     }
   }
 

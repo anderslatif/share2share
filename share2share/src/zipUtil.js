@@ -1,20 +1,17 @@
 import JSZip from "jszip";
 
-export async function zipFolder(folder) {
-	const zip = new JSZip();
-	console.log("Zipping folder:", folder.name);
-	const folderZip = zip.folder(folder.name);
-
-	for (const item of folder.items) {
+function addItemsToZip(zip, items) {
+	for (const item of items) {
 		if (item.type === "folder") {
-			const subFolder = folderZip.folder(item.name);
-			for (const subItem of item.items) {
-				subFolder.file(subItem.name, subItem.blob);
-			}
+			addItemsToZip(zip.folder(item.name), item.items);
 		} else {
-			folderZip.file(item.name, item.blob);
+			zip.file(item.name, item.blob);
 		}
 	}
+}
 
+export async function zipFolder(folder) {
+	const zip = new JSZip();
+	addItemsToZip(zip.folder(folder.name), folder.items);
 	return await zip.generateAsync({ type: "blob" });
 }

@@ -110,12 +110,12 @@ export function answerCandidateRequestsAllFiles() {
     dataChannel.send(data);
 }
 
-export function answerCandidateRequestsAFile(fileName) {
+export function answerCandidateRequestsAFile(path) {
     const dataChannel = getDataChannel();
 
     const data = JSON.stringify({
         eventName: 'answerRequestsAFile',
-        payload: { name: fileName }
+        payload: { path }
     });
 
     dataChannel.send(data);
@@ -125,6 +125,14 @@ export function answerCandidateRequestsAFile(fileName) {
 // #######################################################
 // Message Handling
 // #######################################################
+
+// Finds an item from its path through the folders, e.g. "photos/summer/beach.jpg"
+function findItemByPath(items, path) {
+    const [name, ...remainingNames] = path.split("/");
+    const item = items.find((item) => item.name === name);
+    if (!item || remainingNames.length === 0) return item;
+    return findItemByPath(item.items || [], remainingNames.join("/"));
+}
 
 export function offerCandidateReceivedMessage(event, fileItems) {
     const data = JSON.parse(event.data);
@@ -136,16 +144,15 @@ export function offerCandidateReceivedMessage(event, fileItems) {
             addFilesTransferredItem(fileItem.name);
         });
     } else if (data.eventName === 'answerRequestsAFile') {
-        const requestedName = data.payload.name;
-        console.log("Received file request for:", requestedName);
+        const requestedPath = data.payload.path;
+        console.log("Received file request for:", requestedPath);
 
-
-        const fileItem = fileItems.find(item => item.name === requestedName);
+        const fileItem = findItemByPath(fileItems, requestedPath);
         if (fileItem) {
             queueFileTransfer(fileItem);
             addFilesTransferredItem(fileItem.name);
         } else {
-            console.warn("Requested file not found:", requestedName);
+            console.warn("Requested file not found:", requestedPath);
         }
     }
 }
