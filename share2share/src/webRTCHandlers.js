@@ -33,6 +33,37 @@ export function offerCandidateSendsFileList(fileItems) {
     dataChannel.send(data);
 }
 
+const maxBufferedAmount = 1024 * 1024;
+
+// Sending faster than the network can deliver fills the data channel's buffer until send() throws
+function waitForBufferSpace(dataChannel) {
+	if (dataChannel.bufferedAmount <= maxBufferedAmount) return Promise.resolve();
+
+	return new Promise((resolve, reject) => {
+		const listeners = new AbortController();
+		const options = { signal: listeners.signal };
+		dataChannel.bufferedAmountLowThreshold = maxBufferedAmount / 4;
+		dataChannel.addEventListener("bufferedamountlow", () => {
+			listeners.abort();
+			resolve();
+		}, options);
+		dataChannel.addEventListener("close", () => {
+			listeners.abort();
+			reject(new Error("The connection closed during the transfer."));
+		}, options);
+	});
+}
+
+let transferQueue = Promise.resolve();
+
+// Files are sent one at a time. Chunks are raw binary without a file name,
+// so the receiver assumes that they belong to the latest fileMeta.
+function queueFileTransfer(fileItem) {
+	transferQueue = transferQueue
+		.then(() => offerCandidateSendsFile(fileItem))
+		.catch((error) => console.error("Could not send the file:", fileItem.name, error));
+}
+
 export async function offerCandidateSendsFile(fileItem) {
 	const dataChannel = getDataChannel();
 	const chunkSize = 16 * 1024;
@@ -56,35 +87,17 @@ export async function offerCandidateSendsFile(fileItem) {
 		payload: { name, size, type }
 	}));
 
-	// Step 2: Read and send file in chunks, wrapped in a Promise
-	return new Promise((resolve) => {
-		const reader = new FileReader();
-		reader.onload = () => {
-			let buffer = new Uint8Array(reader.result);
-			let offset = 0;
+	// Step 2: Read and send the file one chunk at a time
+	for (let offset = 0; offset < blob.size; offset += chunkSize) {
+		await waitForBufferSpace(dataChannel);
+		dataChannel.send(await blob.slice(offset, offset + chunkSize).arrayBuffer());
+	}
 
-			while (offset < buffer.length) {
-				const chunk = buffer.slice(offset, offset + chunkSize);
-				dataChannel.send(JSON.stringify({
-					eventName: "fileChunk",
-					payload: {
-						name,
-						data: Array.from(chunk)
-					}
-				}));
-				offset += chunkSize;
-			}
-
-			dataChannel.send(JSON.stringify({
-				eventName: "fileEnd",
-				payload: { name }
-			}));
-
-			resolve();
-		};
-
-		reader.readAsArrayBuffer(blob);
-	});
+	// Step 3: Tell the receiver that the file is complete
+	dataChannel.send(JSON.stringify({
+		eventName: "fileEnd",
+		payload: { name }
+	}));
 }
 
 export function answerCandidateRequestsAllFiles() {
@@ -119,7 +132,7 @@ export function offerCandidateReceivedMessage(event, fileItems) {
 
     if (data.eventName === 'answerRequestsAllFiles' && Array.isArray(fileItems)) {
         fileItems.forEach((fileItem) => {
-            offerCandidateSendsFile(fileItem);
+            queueFileTransfer(fileItem);
             addFilesTransferredItem(fileItem.name);
         });
     } else if (data.eventName === 'answerRequestsAFile') {
@@ -129,7 +142,7 @@ export function offerCandidateReceivedMessage(event, fileItems) {
 
         const fileItem = fileItems.find(item => item.name === requestedName);
         if (fileItem) {
-            offerCandidateSendsFile(fileItem);
+            queueFileTransfer(fileItem);
             addFilesTransferredItem(fileItem.name);
         } else {
             console.warn("Requested file not found:", requestedName);
@@ -137,37 +150,31 @@ export function offerCandidateReceivedMessage(event, fileItems) {
     }
 }
 
-let activeTransfers = new Map();  // key = file name
+let currentTransfer = null;
 
 export function answerCandidateReceivedMessage(event) {
+    // Binary messages are file chunks, everything else is JSON
+    if (event.data instanceof ArrayBuffer) {
+        currentTransfer?.chunks.push(event.data);
+        return;
+    }
+
     const data = JSON.parse(event.data);
     console.log("Received message from offer candidate:", data);
 
     if (data.eventName === 'offerFileList') {
         showDownloadWithFileListScreen(data.payload);
-        console.log("Received file list:", data.payload);
     } else if (data.eventName === 'fileMeta') {
-        console.log("Received file metadata:", data.payload);
-        const { name, size, type } = data.payload;
-        activeTransfers.set(name, { type, chunks: [] });
-    } else if (data.eventName === 'fileChunk') {
-        const { name, data: chunkData } = data.payload;
-        if (!activeTransfers.has(name)) {
-            console.warn("fileChunk received for unknown file:", name);
-            return;
-        }
-        const chunk = Uint8Array.from(chunkData);
-        activeTransfers.get(name).chunks.push(chunk);
+        const { name, type } = data.payload;
+        currentTransfer = { name, type, chunks: [] };
     } else if (data.eventName === 'fileEnd') {
-        const { name } = data.payload;
-        const transfer = activeTransfers.get(name);
-        if (!transfer) {
-            console.warn("fileEnd received for unknown file:", name);
+        if (!currentTransfer) {
+            console.warn("fileEnd received without a fileMeta:", data.payload.name);
             return;
         }
-        const blob = new Blob(transfer.chunks, { type: transfer.type });
-        downloadFileLocally(blob, name);
+        const { name, type, chunks } = currentTransfer;
+        currentTransfer = null;
+        downloadFileLocally(new Blob(chunks, { type }), name);
         console.log("Downloaded file:", name);
-        activeTransfers.delete(name);
     }
 }

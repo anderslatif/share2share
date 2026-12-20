@@ -18,7 +18,7 @@ Hopefully the website is intuitive enough to use without documentation. This `RE
 |----------------|------------------------------------------------------------------------------------------------------|
 | `offerFileList`| Sends the list of files and folders. Contains nested information                                     |
 | `fileMeta`     | 1. step in transferring a file. Contains `name`, `size`, `type`                                      |
-| `fileChunk`    | 2. step in transferring file. Sends a chunk of the file. Repeats due to transfer limits in WebRTC.   |
+| (binary)       | 2. step in transferring file. A raw chunk of the file, not JSON. Repeats due to WebRTC size limits.  |
 | `fileEnd`      | 3. step in transferring file. Indicates that the file transfer is complete.                          |
 
 Note: Since folders cannot be created on the host machine by the browser, a zipped file is created and sent instead. The steps follow as it would for a file. 

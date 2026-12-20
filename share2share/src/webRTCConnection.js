@@ -136,6 +136,7 @@ export async function createAnswer() {
 	peerConnection.ondatachannel = (event) => {
 		showDownladReadyScreen();
 		dataChannel = event.channel;
+		dataChannel.binaryType = "arraybuffer";
 		dataChannel.onmessage = (event) => {
 			answerCandidateReceivedMessage(event);
 		};
