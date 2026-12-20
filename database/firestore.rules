@@ -1,0 +1,44 @@
+rules_version = '2';
+service cloud.firestore {
+	match /databases/{database}/documents {
+		function isDescription(description, type) {
+			return description.keys().hasOnly(['type', 'sdp'])
+				&& description.type == type
+				&& description.sdp is string
+				&& description.sdp.size() < 20000;
+		}
+
+		function isCandidate(data) {
+			return data.keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment'])
+				&& data.candidate is string
+				&& data.candidate.size() < 1000;
+		}
+
+		function changedKeys() {
+			return request.resource.data.diff(resource.data).affectedKeys();
+		}
+
+		match /shares/{callId} {
+			// Only get, never list: the secret share link is what protects a share
+			allow get: if true;
+			allow create: if request.resource.data.keys().hasOnly(['offer'])
+				&& isDescription(request.resource.data.offer, 'offer');
+			// The answer can be added once and the offer never changes
+			allow update: if (changedKeys().hasOnly(['answer'])
+					&& !('answer' in resource.data)
+					&& isDescription(request.resource.data.answer, 'answer'))
+				|| (changedKeys().hasOnly(['status'])
+					&& request.resource.data.status == 'closed');
+
+			match /offerCandidates/{docId} {
+				allow read: if true;
+				allow create: if isCandidate(request.resource.data);
+			}
+
+			match /answerCandidates/{docId} {
+				allow read: if true;
+				allow create: if isCandidate(request.resource.data);
+			}
+		}
+	}
+}
