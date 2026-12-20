@@ -2,7 +2,6 @@ import { getDataChannel } from "./webRTCConnection.js";
 import { showDownloadWithFileListScreen, showDownloadStatus, addFilesTransferredItem } from "./screens.js";
 import { downloadFileLocally, findItemByPath } from "./util.js";
 import { zipFolder } from "./zipUtil.js";
-import { file } from "jszip";
 
 // #######################################################
 // Messaging
@@ -97,7 +96,6 @@ export async function offerCandidateSendsFile(fileItem, onProgress) {
 
 	if (fileItem.type === "folder") {
 		const zippedBlob = await zipFolder(fileItem);
-		console.log('Zipped folder blob:', zippedBlob);
 		fileItem = {
 			blob: zippedBlob,
 			name: fileItem.name + ".zip",
@@ -161,7 +159,6 @@ export function answerCandidateRequestsAFile(path) {
 
 export function offerCandidateReceivedMessage(event, fileItems) {
     const data = JSON.parse(event.data);
-    console.log("Received message from offer candidate:", data);
 
     if (data.eventName === 'answerRequestsAllFiles' && Array.isArray(fileItems)) {
         fileItems.forEach((fileItem) => {
@@ -169,8 +166,6 @@ export function offerCandidateReceivedMessage(event, fileItems) {
         });
     } else if (data.eventName === 'answerRequestsAFile') {
         const requestedPath = data.payload.path;
-        console.log("Received file request for:", requestedPath);
-
         const fileItem = findItemByPath(fileItems, requestedPath);
         if (fileItem) {
             queueFileTransfer(fileItem);
@@ -195,7 +190,6 @@ export function answerCandidateReceivedMessage(event) {
     }
 
     const data = JSON.parse(event.data);
-    console.log("Received message from offer candidate:", data);
 
     if (data.eventName === 'offerFileListPart') {
         fileListText += data.payload.text;

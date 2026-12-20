@@ -79,21 +79,20 @@ export function renderFileExplorerItems(items, level = 0, parentPath = '', isDow
 		container.innerHTML = html;
 
 		if (!explorerClickHandler) {
-			explorerClickHandler = (e) => {
-				const itemEl = e.target.closest('.item');
-				if (!itemEl) return;
-				const path = itemEl.dataset.path;
+			explorerClickHandler = (event) => {
+				const itemElement = event.target.closest('.item');
+				if (!itemElement) return;
+				const path = itemElement.dataset.path;
 
-				if (e.target.closest('.icon')) {
+				if (event.target.closest('.icon')) {
 					window.fileExplorer?.toggleFolder?.(path);
 					renderFileExplorerItems(window.fileExplorer.items, 0, '', isDownloadMode);
-				} else if (e.target.classList.contains('delete-btn')) {
+				} else if (event.target.classList.contains('delete-btn')) {
 					window.fileExplorer?.deleteItem?.(path);
-				} else if (e.target.classList.contains('download-btn')) {
-					e.stopPropagation();
-					console.log("Download button clicked. Path:", path);
+				} else if (event.target.classList.contains('download-btn')) {
+					event.stopPropagation();
 					if (path) {
-						disableBriefly(e.target);
+						disableBriefly(event.target);
 						answerCandidateRequestsAFile(path);
 					}
 				}

@@ -15,7 +15,7 @@ const firebaseConfig = {
 };
 
 
-const app = firebase.initializeApp(firebaseConfig);
+firebase.initializeApp(firebaseConfig);
 const firestore = firebase.firestore();
 
 // Global state
@@ -58,8 +58,6 @@ export async function createOffer(fileItems) {
 
     dataChannel = peerConnection.createDataChannel("files");
     dataChannel.onopen = () => {
-        dataChannel.send(JSON.stringify({ eventName: "Connection established" }));
-        console.log(fileItems);
         offerCandidateSendsFileList(fileItems);
     };
     dataChannel.onmessage = (event) => {

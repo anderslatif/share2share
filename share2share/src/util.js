@@ -3,8 +3,6 @@ import { showShareLinkScreen, sharingConnectionFailedScreen } from "./screens.js
 import { generate } from 'random-words';
 
 export function createShareLink() {
-    // todo using a hardcoded id while developing
-    // const shareId = "shareId";
 	const shareId = generate({ min: 3, max: 5, join: "_" });
   
     const shareUrl = `${window.location.origin}/share/${shareId}`;

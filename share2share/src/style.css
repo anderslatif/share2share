@@ -309,11 +309,6 @@ nav {
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
-.connection-failed-text {
-  color: #000;
-  text-align: center;
-}
-
 #retry-button {
 	background-color: #ef4444;
 	color: white;
@@ -391,35 +386,12 @@ nav {
   gap: 0.5rem;
 }
 
-.file-item {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.75rem 1rem;
-  background: #ffffff;
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
-  font-size: 1rem;
-}
-
-.file-name {
-  font-weight: 500;
-  color: #065f46;
-}
-
-.file-size {
-  color: #4b5563;
-}
-
 .download-btn {
   background: none;
 	border: none;
 	padding: 0;
 	font-size: 1.5rem;
   cursor: pointer;
-}
-
-#start-download-button {
-  height: 3rem;
 }
 
 
