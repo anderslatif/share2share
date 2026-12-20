@@ -16,7 +16,7 @@ Hopefully the website is intuitive enough to use without documentation. This `RE
 
 | Event Name     | Description                                                                                          |
 |----------------|------------------------------------------------------------------------------------------------------|
-| `offerFileList`| Sends the list of files and folders. Contains nested information                                     |
+| `offerFileListPart` | Sends a part of the list of files and folders as JSON text. `isLast` marks the final part. Contains nested information |
 | `fileMeta`     | 1. step in transferring a file. Contains `name`, `size`, `type`                                      |
 | (binary)       | 2. step in transferring file. A raw chunk of the file, not JSON. Repeats due to WebRTC size limits.  |
 | `fileEnd`      | 3. step in transferring file. Indicates that the file transfer is complete.                          |

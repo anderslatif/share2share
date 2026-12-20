@@ -1,6 +1,6 @@
 import { offerCandidateSendsFileList, 
     offerCandidateReceivedMessage, answerCandidateReceivedMessage } from "./webRTCHandlers.js";
-import { showDownladReadyScreen, sharingConnectionFailedScreen, connectionFailedScreen } from "./screens.js";
+import { showLoadingFileListScreen, sharingConnectionFailedScreen, connectionFailedScreen } from "./screens.js";
 
 import firebase from "firebase/compat/app";
 import "firebase/compat/firestore";
@@ -134,7 +134,7 @@ export async function createAnswer() {
 	};
 
 	peerConnection.ondatachannel = (event) => {
-		showDownladReadyScreen();
+		showLoadingFileListScreen();
 		dataChannel = event.channel;
 		dataChannel.binaryType = "arraybuffer";
 		dataChannel.onmessage = (event) => {

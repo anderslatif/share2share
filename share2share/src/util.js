@@ -29,3 +29,11 @@ export function downloadFileLocally(blob, name) {
 	document.body.removeChild(anchorTag);
 	URL.revokeObjectURL(url);
 }
+
+// Finds an item from its path through the folders, e.g. "photos/summer/beach.jpg"
+export function findItemByPath(items, path) {
+    const [name, ...remainingNames] = path.split("/");
+    const item = items.find((item) => item.name === name);
+    if (!item || remainingNames.length === 0) return item;
+    return findItemByPath(item.items || [], remainingNames.join("/"));
+}

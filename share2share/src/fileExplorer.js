@@ -1,27 +1,17 @@
 import { renderFileExplorerItems, animateItemEnter, animateItemExit } from './screens.js';
+import { findItemByPath } from './util.js';
 
 export class BaseFileExplorer {
 	constructor(items = []) {
 		this.items = items;
 	}
 
-	toggleFolder(name) {
-		const item = this.findItemByName(name, this.items);
+	toggleFolder(path) {
+		const item = findItemByPath(this.items, path);
 		if (item && item.type === 'folder') {
 			item.isOpen = !item.isOpen;
 			this.updateView();
 		}
-	}
-
-	findItemByName(name, list) {
-		for (const item of list) {
-			if (item.name === name) return item;
-			if (item.type === 'folder') {
-				const found = this.findItemByName(name, item.items || []);
-				if (found) return found;
-			}
-		}
-		return null;
 	}
 
 	updateView(isDownloadMode = false) {
@@ -35,8 +25,6 @@ export class BaseFileExplorer {
 export class UploadFileExplorer extends BaseFileExplorer {
   constructor() {
     super([]);
-    this.hasDropped = false;
-
     this.setupEventListeners();
     this.setupClickToBrowse();
     this.updateView();
@@ -50,16 +38,24 @@ export class UploadFileExplorer extends BaseFileExplorer {
 
     fileInput.addEventListener("change", (event) => {
       const files = Array.from(event.target.files);
+      // Otherwise choosing the same file again would not trigger a change event
+      fileInput.value = "";
       this.addDroppedFiles(files);
-      this.hasDropped = true;
-      this.updateView();
+      this.updateDropZone();
     });
 
     document.body.appendChild(fileInput);
 
     document.getElementById("global-drop-zone")?.addEventListener("click", () => {
-      if (!this.hasDropped) fileInput.click();
+      fileInput.click();
     });
+  }
+
+  // The drop zone covers the whole page as long as there are no files
+  updateDropZone() {
+    const isEmpty = this.items.length === 0;
+    // The drop zone is gone if sharing was started while an item was being deleted
+    document.getElementById("global-drop-zone")?.classList.toggle("initial", isEmpty);
   }
 
   setupEventListeners() {
@@ -106,9 +102,7 @@ export class UploadFileExplorer extends BaseFileExplorer {
           this.addDroppedFiles(Array.from(event.dataTransfer.files));
         }
 
-        this.hasDropped = true;
-        globalDropZone.classList.remove('initial');
-        this.updateView();
+        this.updateDropZone();
       }
     });
   }
@@ -189,21 +183,19 @@ export class UploadFileExplorer extends BaseFileExplorer {
     animateItemEnter(item.name);
   }
 
-  deleteItem(itemName, parentItems = this.items) {
-    const index = parentItems.findIndex(item => item.name === itemName);
-    if (index !== -1) {
-      animateItemExit(itemName, () => {
-        parentItems.splice(index, 1);
-        this.updateView();
-      });
-      return true;
-    }
-    for (const item of parentItems) {
-      if (item.type === 'folder') {
-        if (this.deleteItem(itemName, item.items)) return true;
-      }
-    }
-    return false;
+  deleteItem(path) {
+    const item = findItemByPath(this.items, path);
+    if (!item) return;
+    const parentPath = path.split('/').slice(0, -1).join('/');
+    const siblings = parentPath ? findItemByPath(this.items, parentPath).items : this.items;
+
+    animateItemExit(path, () => {
+      // Look up the position now, other items may have been deleted during the animation
+      const index = siblings.indexOf(item);
+      if (index !== -1) siblings.splice(index, 1);
+      this.updateView();
+      this.updateDropZone();
+    });
   }
 }
 

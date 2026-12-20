@@ -8,9 +8,17 @@ import { DownloadFileExplorer } from "./fileExplorer.js";
 
 let explorerClickHandler = null;
 
+// File names come from the other peer, so they must never be inserted as raw HTML
+function escapeHTML(text) {
+	const replacements = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+	return String(text).replace(/[&<>"']/g, (character) => replacements[character]);
+}
+
 function generateExplorerHTML(items, level, parentPath, isDownloadMode) {
 	return items.map((item, index) => {
 		const currentPath = parentPath ? `${parentPath}/${item.name}` : item.name;
+		const safeName = escapeHTML(item.name);
+		const safePath = escapeHTML(currentPath);
 		const isFolder = item.type === 'folder';
 		if (item.isOpen === undefined) item.isOpen = true;
 		let isOpen = item.isOpen;
@@ -18,14 +26,14 @@ function generateExplorerHTML(items, level, parentPath, isDownloadMode) {
 		return `
 			<div class="item ${isFolder ? 'is-folder' : 'is-file'} ${isDownloadMode ? 'downloadable' : ''} ${index % 2 === 0 ? 'even' : 'odd'}"
 				 style="margin-left: ${indent}px"
-				 data-name="${item.name}"
-				 data-path="${currentPath}">
+				 data-name="${safeName}"
+				 data-path="${safePath}">
 				<span class="icon" style="cursor: pointer;">
 					${isFolder ? (isOpen ? '📂' : '📁') :  '📄'}
 				</span>
-				<span class="name">${item.name}</span>
+				<span class="name">${safeName}</span>
 				<button class="${isDownloadMode ? 'download-btn' : 'delete-btn'}"
-					data-path="${currentPath}"
+					data-path="${safePath}"
 					title="${isDownloadMode ? 'Download this item only' : 'Delete this item'}">
 					${isDownloadMode ? '📥' : '🗑️'}
 				</button>
@@ -39,16 +47,10 @@ function generateExplorerHTML(items, level, parentPath, isDownloadMode) {
 	}).join('');
 }
 
-function addDownloadModeHandlers(container) {
-	const items = container.querySelectorAll('.item');
-	items.forEach((itemElement) => {
-		itemElement.addEventListener('dblclick', () => {
-			const path = itemElement.dataset.path;
-			if (path) {
-				answerCandidateRequestsAFile(path);
-			}
-		});
-	});
+// Prevents an accidental double-click from requesting the same download twice
+function disableBriefly(button) {
+	button.disabled = true;
+	setTimeout(() => { button.disabled = false; }, 1000);
 }
 
 export function showDragAndDropWithFileExplorerScreen() {
@@ -76,26 +78,22 @@ export function renderFileExplorerItems(items, level = 0, parentPath = '', isDow
 	if (container) {
 		container.innerHTML = html;
 
-		if (isDownloadMode) {
-			addDownloadModeHandlers(container);
-		}
-
 		if (!explorerClickHandler) {
 			explorerClickHandler = (e) => {
 				const itemEl = e.target.closest('.item');
 				if (!itemEl) return;
-				const name = itemEl.dataset.name;
+				const path = itemEl.dataset.path;
 
 				if (e.target.closest('.icon')) {
-					window.fileExplorer?.toggleFolder?.(name);
+					window.fileExplorer?.toggleFolder?.(path);
 					renderFileExplorerItems(window.fileExplorer.items, 0, '', isDownloadMode);
 				} else if (e.target.classList.contains('delete-btn')) {
-					window.fileExplorer?.deleteItem?.(name);
+					window.fileExplorer?.deleteItem?.(path);
 				} else if (e.target.classList.contains('download-btn')) {
 					e.stopPropagation();
-					const path = e.target.dataset.path;
 					console.log("Download button clicked. Path:", path);
 					if (path) {
+						disableBriefly(e.target);
 						answerCandidateRequestsAFile(path);
 					}
 				}
@@ -108,15 +106,15 @@ export function renderFileExplorerItems(items, level = 0, parentPath = '', isDow
 }
 
 export function animateItemEnter(name) {
-	const item = document.querySelector(`[data-name="${name}"]`);
+	const item = document.querySelector(`[data-name="${CSS.escape(name)}"]`);
 	if (item) {
 		item.classList.add('item-enter');
 		setTimeout(() => item.classList.remove('item-enter'), 300);
 	}
 }
 
-export function animateItemExit(name, callback) {
-	const item = document.querySelector(`[data-name="${name}"]`);
+export function animateItemExit(path, callback) {
+	const item = document.querySelector(`.item[data-path="${CSS.escape(path)}"]`);
 	if (!item) return callback();
 	item.classList.add('item-exit');
 	setTimeout(() => {
@@ -138,8 +136,9 @@ export function showShareLinkScreen(shareId) {
 				<button id="copy-link-button" title="Copy to clipboard">📋</button>
 				<span id="copy-feedback" class="copy-feedback">Copied!</span>
 			</div>
+			<p>Keep this tab open until the files have been sent. The link works for one person.</p>
 		</div>
-		<h2>Files Transferred:</h2>
+		<h2>Files:</h2>
 		<div id="files-transferred"></div>
 	`;
 
@@ -167,16 +166,16 @@ export function showShareLinkScreen(shareId) {
 
 }
 
+// Adds a file to the list and returns a function that updates its status
 export function addFilesTransferredItem(fileName) {
-	const filesTransferred = document.getElementById("files-transferred");
+	const transferredItem = document.createElement("p");
+	document.getElementById("files-transferred").appendChild(transferredItem);
 
-	const filesTransferredItemP = document.createElement("p");
-	filesTransferredItemP.textContent = fileName;
-
-	filesTransferred.appendChild(filesTransferredItemP);
+	return (status) => {
+		transferredItem.textContent = `${fileName}: ${status}`;
+	};
 }
 
-	
 export function sharingConnectionFailedScreen() {
 	document.getElementById("screen-wrapper").innerHTML = `
 		<div id="sharing-connection-failed">
@@ -200,30 +199,17 @@ export function showDownloadConnectingScreen() {
 	document.getElementById("screen-wrapper").innerHTML = `
 		<div id="ready-to-download">
 			<h1 id="answer-candidate-message">Trying to connect...</h1>
-			<animated-icons
-				src="https://animatedicons.co/get-icon?name=API&style=minimalistic&token=f4327d0c-f900-40d7-9528-0164114431ff"
-				trigger="loop"
-				attributes='{"variationThumbColour":"#FFFFFF","variationName":"Normal","variationNumber":1,"numberOfGroups":1,"backgroundIsGroup":false,"strokeWidth":1,"defaultColours":{"group-1":"#000000","background":"#FFFFFF"}}'
-				height="200"
-				width="200"
-			></animated-icons>
+			<div class="connecting-spinner"></div>
 		</div>
 	`;
-
-	// Add the animated icons script dynamically
-	const script = document.createElement('script');
-	script.src = "https://animatedicons.co/scripts/embed-animated-icons.js";
-	script.async = true;
-	document.body.appendChild(script);
 }
 
-export function showDownladReadyScreen() {
-  document.getElementById("screen-wrapper").innerHTML = `
-    <div id="download-file-list">
-      <h1>Ready to download!</h1>
-      <button id="start-download-button">Start Download</button>
-    </div>
-  `;
+export function showLoadingFileListScreen() {
+	document.getElementById("screen-wrapper").innerHTML = `
+		<div id="download-file-list">
+			<h1>Loading the file list...</h1>
+		</div>
+	`;
 }
 
 export function showDownloadWithFileListScreen(files) {
@@ -233,11 +219,21 @@ export function showDownloadWithFileListScreen(files) {
 			<div id="file-explorer">
 			<div class="items-list"></div>
 			</div>
+			<p id="download-status"></p>
 		</div>
 	`;
 	window.fileExplorer = new DownloadFileExplorer(files);
   
-	document.getElementById('download-all-button').addEventListener('click', answerCandidateRequestsAllFiles);
+	const downloadAllButton = document.getElementById('download-all-button');
+	downloadAllButton.addEventListener('click', () => {
+		disableBriefly(downloadAllButton);
+		answerCandidateRequestsAllFiles();
+	});
+}
+
+export function showDownloadStatus(message) {
+	const downloadStatus = document.getElementById("download-status");
+	if (downloadStatus) downloadStatus.textContent = message;
 }
 
 export function connectionFailedScreen(message = "Could not connect to the other person. Some networks block direct connections, so trying another network may help.") {

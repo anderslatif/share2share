@@ -1,6 +1,6 @@
 import { getDataChannel } from "./webRTCConnection.js";
-import { showDownloadWithFileListScreen, addFilesTransferredItem } from "./screens.js";
-import { downloadFileLocally } from "./util.js";
+import { showDownloadWithFileListScreen, showDownloadStatus, addFilesTransferredItem } from "./screens.js";
+import { downloadFileLocally, findItemByPath } from "./util.js";
 import { zipFolder } from "./zipUtil.js";
 import { file } from "jszip";
 
@@ -24,13 +24,19 @@ export function offerCandidateSendsFileList(fileItems) {
         return base;
     }
 
-    const sanitizedList = fileItems.map(sanitizeForTransfer);
-    const data = JSON.stringify({
-        eventName: 'offerFileList',
-        payload: sanitizedList
-    });
+    // Sent in parts since browsers limit the size of a single message (256 KB in Chrome)
+    const fileList = JSON.stringify(fileItems.map(sanitizeForTransfer));
+    const partLength = 16 * 1024;
 
-    dataChannel.send(data);
+    for (let offset = 0; offset < fileList.length; offset += partLength) {
+        dataChannel.send(JSON.stringify({
+            eventName: 'offerFileListPart',
+            payload: {
+                text: fileList.slice(offset, offset + partLength),
+                isLast: offset + partLength >= fileList.length
+            }
+        }));
+    }
 }
 
 const maxBufferedAmount = 1024 * 1024;
@@ -38,11 +44,17 @@ const maxBufferedAmount = 1024 * 1024;
 // Sending faster than the network can deliver fills the data channel's buffer until send() throws
 function waitForBufferSpace(dataChannel) {
 	if (dataChannel.bufferedAmount <= maxBufferedAmount) return Promise.resolve();
+	return waitForBufferToDrain(dataChannel, maxBufferedAmount / 4);
+}
+
+// Resolves once at most targetAmount bytes are left in the data channel's buffer
+function waitForBufferToDrain(dataChannel, targetAmount) {
+	if (dataChannel.bufferedAmount <= targetAmount) return Promise.resolve();
 
 	return new Promise((resolve, reject) => {
 		const listeners = new AbortController();
 		const options = { signal: listeners.signal };
-		dataChannel.bufferedAmountLowThreshold = maxBufferedAmount / 4;
+		dataChannel.bufferedAmountLowThreshold = targetAmount;
 		dataChannel.addEventListener("bufferedamountlow", () => {
 			listeners.abort();
 			resolve();
@@ -55,16 +67,31 @@ function waitForBufferSpace(dataChannel) {
 }
 
 let transferQueue = Promise.resolve();
+let unfinishedTransfers = 0;
+
+// Closing the tab cancels the transfers, so the browser asks the sender to confirm
+window.addEventListener("beforeunload", (event) => {
+	if (unfinishedTransfers > 0) event.preventDefault();
+});
 
 // Files are sent one at a time. Chunks are raw binary without a file name,
 // so the receiver assumes that they belong to the latest fileMeta.
 function queueFileTransfer(fileItem) {
+	const showStatus = addFilesTransferredItem(fileItem.name);
+	showStatus("waiting");
+	unfinishedTransfers++;
+
 	transferQueue = transferQueue
-		.then(() => offerCandidateSendsFile(fileItem))
-		.catch((error) => console.error("Could not send the file:", fileItem.name, error));
+		.then(() => offerCandidateSendsFile(fileItem, (percent) => showStatus(`${percent}%`)))
+		.then(() => showStatus("sent"))
+		.catch((error) => {
+			showStatus("failed");
+			console.error("Could not send the file:", fileItem.name, error);
+		})
+		.finally(() => unfinishedTransfers--);
 }
 
-export async function offerCandidateSendsFile(fileItem) {
+export async function offerCandidateSendsFile(fileItem, onProgress) {
 	const dataChannel = getDataChannel();
 	const chunkSize = 16 * 1024;
 
@@ -91,6 +118,7 @@ export async function offerCandidateSendsFile(fileItem) {
 	for (let offset = 0; offset < blob.size; offset += chunkSize) {
 		await waitForBufferSpace(dataChannel);
 		dataChannel.send(await blob.slice(offset, offset + chunkSize).arrayBuffer());
+		onProgress(Math.floor(Math.min(offset + chunkSize, blob.size) / blob.size * 100));
 	}
 
 	// Step 3: Tell the receiver that the file is complete
@@ -98,6 +126,9 @@ export async function offerCandidateSendsFile(fileItem) {
 		eventName: "fileEnd",
 		payload: { name }
 	}));
+
+	// The file only counts as sent once nothing is left in the buffer
+	await waitForBufferToDrain(dataChannel, 0);
 }
 
 export function answerCandidateRequestsAllFiles() {
@@ -108,6 +139,7 @@ export function answerCandidateRequestsAllFiles() {
     });
 
     dataChannel.send(data);
+    showDownloadStatus("Waiting for the files...");
 }
 
 export function answerCandidateRequestsAFile(path) {
@@ -119,20 +151,13 @@ export function answerCandidateRequestsAFile(path) {
     });
 
     dataChannel.send(data);
+    showDownloadStatus(`Waiting for ${path.split("/").pop()}...`);
 }
 
 
 // #######################################################
 // Message Handling
 // #######################################################
-
-// Finds an item from its path through the folders, e.g. "photos/summer/beach.jpg"
-function findItemByPath(items, path) {
-    const [name, ...remainingNames] = path.split("/");
-    const item = items.find((item) => item.name === name);
-    if (!item || remainingNames.length === 0) return item;
-    return findItemByPath(item.items || [], remainingNames.join("/"));
-}
 
 export function offerCandidateReceivedMessage(event, fileItems) {
     const data = JSON.parse(event.data);
@@ -141,7 +166,6 @@ export function offerCandidateReceivedMessage(event, fileItems) {
     if (data.eventName === 'answerRequestsAllFiles' && Array.isArray(fileItems)) {
         fileItems.forEach((fileItem) => {
             queueFileTransfer(fileItem);
-            addFilesTransferredItem(fileItem.name);
         });
     } else if (data.eventName === 'answerRequestsAFile') {
         const requestedPath = data.payload.path;
@@ -150,30 +174,39 @@ export function offerCandidateReceivedMessage(event, fileItems) {
         const fileItem = findItemByPath(fileItems, requestedPath);
         if (fileItem) {
             queueFileTransfer(fileItem);
-            addFilesTransferredItem(fileItem.name);
         } else {
             console.warn("Requested file not found:", requestedPath);
         }
     }
 }
 
+let fileListText = "";
 let currentTransfer = null;
 
 export function answerCandidateReceivedMessage(event) {
     // Binary messages are file chunks, everything else is JSON
     if (event.data instanceof ArrayBuffer) {
-        currentTransfer?.chunks.push(event.data);
+        if (!currentTransfer) return;
+        currentTransfer.chunks.push(event.data);
+        currentTransfer.receivedSize += event.data.byteLength;
+        const percent = Math.floor(currentTransfer.receivedSize / currentTransfer.size * 100);
+        showDownloadStatus(`Downloading ${currentTransfer.name}: ${percent}%`);
         return;
     }
 
     const data = JSON.parse(event.data);
     console.log("Received message from offer candidate:", data);
 
-    if (data.eventName === 'offerFileList') {
-        showDownloadWithFileListScreen(data.payload);
+    if (data.eventName === 'offerFileListPart') {
+        fileListText += data.payload.text;
+        if (data.payload.isLast) {
+            showDownloadWithFileListScreen(JSON.parse(fileListText));
+            fileListText = "";
+        }
     } else if (data.eventName === 'fileMeta') {
-        const { name, type } = data.payload;
-        currentTransfer = { name, type, chunks: [] };
+        const { name, size, type } = data.payload;
+        currentTransfer = { name, size, type, chunks: [], receivedSize: 0 };
+        showDownloadStatus(`Downloading ${name}: 0%`);
     } else if (data.eventName === 'fileEnd') {
         if (!currentTransfer) {
             console.warn("fileEnd received without a fileMeta:", data.payload.name);
@@ -182,6 +215,6 @@ export function answerCandidateReceivedMessage(event) {
         const { name, type, chunks } = currentTransfer;
         currentTransfer = null;
         downloadFileLocally(new Blob(chunks, { type }), name);
-        console.log("Downloaded file:", name);
+        showDownloadStatus(`Downloaded ${name}`);
     }
 }

@@ -430,4 +430,15 @@ nav {
   text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
 }
 
+.connecting-spinner {
+	width: 80px;
+	height: 80px;
+	border: 6px solid rgba(128, 128, 128, 0.3);
+	border-top-color: currentColor;
+	border-radius: 50%;
+	animation: connecting-spin 1s linear infinite;
+}
 
+@keyframes connecting-spin {
+	to { transform: rotate(360deg); }
+}
